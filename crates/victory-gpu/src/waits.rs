@@ -10,7 +10,11 @@ const UNNAMED: u8 = 4;
 const AFTER_COMPUTE: u8 = 8;
 const AFTER_DRAWS: u8 = 16;
 const AFTER_BOTH: u8 = AFTER_COMPUTE | AFTER_DRAWS;
-const WORD: u8 = SHADERS | UNNAMED | AFTER_BOTH;
+/// The group holds a buffer barrier (host copies, structures: never elide).
+const HAS_BUFFER: u8 = 32;
+/// The group holds a global barrier (never elide).
+const HAS_GLOBAL: u8 = 64;
+const WORD: u8 = SHADERS | UNNAMED | AFTER_BOTH | HAS_BUFFER | HAS_GLOBAL;
 
 const GLOBAL: u32 = 0;
 const TEXTURE: u32 = 1;
@@ -37,7 +41,7 @@ struct Scope {
 pub(crate) struct Asked(u8);
 
 impl Asked {
-    pub(crate) const ALL: Asked = Asked(SHADERS | UNNAMED | AFTER_BOTH);
+    pub(crate) const ALL: Asked = Asked(WORD);
 
     pub(crate) unsafe fn of(count: u32, groups: *const u8) -> Asked {
         if groups.is_null() || count > MOST {
@@ -54,6 +58,11 @@ impl Asked {
             };
             if group.count > MOST || (group.count > 0 && group.barriers.is_null()) {
                 return Asked::ALL;
+            }
+            match group.kind {
+                BUFFER => asked |= HAS_BUFFER,
+                GLOBAL => asked |= HAS_GLOBAL,
+                _ => {}
             }
             for b in 0..group.count as usize {
                 let scope = unsafe {
@@ -91,6 +100,12 @@ impl Asked {
 
     pub(crate) fn named(self) -> bool {
         self.0 & UNNAMED == 0
+    }
+
+    /// No buffer or global barrier in the group: texture barriers only, the
+    /// ones whose layouts the port tracks itself.
+    pub(crate) fn textures_only(self) -> bool {
+        self.0 & (HAS_BUFFER | HAS_GLOBAL) == 0
     }
 }
 

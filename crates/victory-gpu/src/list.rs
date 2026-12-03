@@ -202,6 +202,29 @@ pub(crate) static UAV_DEDUPED: std::sync::atomic::AtomicU64 = std::sync::atomic:
 pub(crate) static GROUPS_PROBE: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
+/// `VICTORY_BARRIER_ELIDE_EMPTY=1` (S0-B): a texture-only barrier group
+/// recorded right after a global flush has nothing to wait for; the layouts
+/// its barriers carry are the port's own bookkeeping. Skip recording it.
+#[cfg(windows)]
+fn elide_empty() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("VICTORY_BARRIER_ELIDE_EMPTY").is_some_and(|v| v == "1")
+    })
+}
+
+/// Texture-only groups elided by [`elide_empty`] since the start.
+#[cfg(windows)]
+pub(crate) static ELIDED_EMPTY: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// `uav_last` without the dedup env gate (S0-B reads it with its own env).
+#[cfg(windows)]
+fn uav_last_is_set(this: This) -> bool {
+    !this.is_null()
+        && unsafe { (*this.cast::<List>()).uav_last.load(std::sync::atomic::Ordering::Relaxed) }
+}
+
 /// Whether the last thing recorded into the list is a global UAV barrier
 /// (read BEFORE anything else touches the list: [`host_list`] clears it).
 #[cfg(windows)]
@@ -2374,12 +2397,13 @@ pub(crate) fn groups_asked(this: This, count: u32, asked: crate::waits::Asked) {
                 // list since the last global flush.
                 #[cfg(feature = "diagnostics")]
                 {
-                    let redundant = !this.is_null()
-                        && unsafe {
-                            (*this.cast::<List>()).uav_last.load(std::sync::atomic::Ordering::Relaxed)
-                        };
+                    let redundant = uav_last_is_set(this);
                     GROUPS_PROBE[redundant as usize]
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                if elide_empty() && asked.textures_only() && uav_last_is_set(this) {
+                    ELIDED_EMPTY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return;
                 }
                 unsafe {
                     crate::waits::record(
@@ -2387,8 +2411,7 @@ pub(crate) fn groups_asked(this: This, count: u32, asked: crate::waits::Asked) {
                         &crate::waits::after_scoped(asked.stages(), asked.after_bits()),
                     )
                 };
-                #[cfg(feature = "diagnostics")]
-                if !this.is_null() {
+                if !this.is_null() && (cfg!(feature = "diagnostics") || elide_empty()) {
                     unsafe {
                         (*this.cast::<List>()).uav_last.store(true, std::sync::atomic::Ordering::Relaxed)
                     };

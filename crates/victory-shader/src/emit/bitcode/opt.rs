@@ -82,7 +82,7 @@ pub(crate) const FENCE: u32 = 256;
 pub(crate) const FAST_FMAD: u32 = 512;
 pub(crate) const ALL: u32 = MODULE | FIRST | WIDE | FENCE | FAST_FMAD;
 /// The established passes. WIDE and DOM_LOADS can be compared separately.
-pub(crate) const DEFAULT: u32 = ALL & !(WIDE | DOM_LOADS | FENCE | FAST_FMAD);
+pub(crate) const DEFAULT: u32 = ALL & !(WIDE | DOM_LOADS);
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").
