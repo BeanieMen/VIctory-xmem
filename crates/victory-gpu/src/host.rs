@@ -2305,7 +2305,16 @@ mod relay_tests {
 /// The most host lists in the air before the flights are settled: their dynamic
 /// descriptor slots, upload memory and scratch chunks are held until then, and
 /// a frame's lists held all at once ran the slots out before (run 45).
-const LATE_MOST: usize = 256;
+fn late_most() -> usize {
+    static LATE_MOST: OnceLock<usize> = OnceLock::new();
+    *LATE_MOST.get_or_init(|| {
+        std::env::var("VICTORY_LATE_MOST")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(256)
+    })
+}
 
 struct PlacedFlight {
     number: u64,
@@ -2467,7 +2476,7 @@ struct Sent {
 ///    bottom-of-pipe write is known to satisfy, at an address a flight may
 ///    write ([`late_met`]);
 /// 4. the title blocks on a fence without an event;
-/// 5. the flights hold [`LATE_MOST`] host lists.
+/// 5. the flights hold [`late_most`] host lists.
 ///
 /// The present is none of them: the copy to the back buffer is sent as a
 /// flight of its own (`Host::execute_own`, a list of its own for each
@@ -3048,7 +3057,7 @@ fn late_threads() {
             fail(format_args!("no thread to reset the lists of submissions sent ahead: {e}"));
         }
         tracing::info!(
-            most = LATE_MOST,
+            most = late_most(),
             "submissions are sent to the card without a wait for each, and landed by a thread of its own"
         );
     });
@@ -3189,7 +3198,7 @@ fn late_line(frames: f64) {
         ms[WHY_READ],
         waits[WHY_RUN],
         ms[WHY_RUN],
-        LATE_MOST,
+        late_most(),
         waits[WHY_MOST],
         ms[WHY_MOST],
         waits[WHY_FENCE],
@@ -3910,7 +3919,7 @@ impl Host {
                     .into_iter()
                     .map(|(at, what, bytes)| Late::Write(at, what, bytes)),
             );
-            *flying >= LATE_MOST
+            *flying >= late_most()
         };
         LATE_SENT[0].fetch_add(1, Ordering::Relaxed);
         RELAY_MOVED.notify_one();
@@ -3918,7 +3927,7 @@ impl Host {
             self.settle(WHY_READ);
         } else if most {
             // Until there are fewer, not until there are none.
-            relay_wait(WHY_MOST, |line| line.lists < LATE_MOST);
+            relay_wait(WHY_MOST, |line| line.lists < late_most());
         } else {
             LINE_MOVED.notify_one();
         }
