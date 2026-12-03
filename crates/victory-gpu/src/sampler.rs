@@ -42,8 +42,14 @@ impl Fields {
             2 => 3,
             _ => u32::from(compares),
         };
+        // `VICTORY_ANISO_POINT_MIP=1`: an anisotropic sampler that asked for no
+        // linear mip filter gets the point-mip anisotropic filter (0x54), not
+        // trilinear (0x55). Changes the picture slightly: opt in.
         let filter = if aniso {
-            0x55
+            static POINT_MIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let point = *POINT_MIP
+                .get_or_init(|| std::env::var_os("VICTORY_ANISO_POINT_MIP").is_some_and(|v| v == "1"));
+            if point && self.mip != 2 { 0x54 } else { 0x55 }
         } else {
             linear(self.min) << 4 | linear(self.mag) << 2 | u32::from(self.mip == 2)
         };
