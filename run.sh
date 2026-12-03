@@ -105,7 +105,9 @@ if [ "${VERBOSE:-0}" != 1 ]; then
   export WINEDEBUG=-all VKD3D_DEBUG=none VKD3D_SHADER_DEBUG=none DXVK_LOG_LEVEL=none
 fi
 unset MLFG_UPGRADE FSR_FG_WATERMARK || true
-export RADV_PERFTEST="${RADV_PERFTEST:+$RADV_PERFTEST,}nosam"
+if [ "${VICTORY_RADV_NOSAM:-1}" = "1" ]; then
+  export RADV_PERFTEST="${RADV_PERFTEST:+$RADV_PERFTEST,}nosam"
+fi
 # Re-apply user overrides from run.conf (so VICTORY_* settings in run.conf stick),
 # then apply explicit CLI VAR=value arguments on top.
 if [ -f "$root/run.conf" ]; then
