@@ -5,6 +5,12 @@ pub(crate) const COMPUTE: u8 = 1;
 pub(crate) const DRAWS: u8 = 2;
 pub(crate) const SHADERS: u8 = COMPUTE | DRAWS;
 const UNNAMED: u8 = 4;
+/// What the barriers' `sync_after` names: compute shading alone, vertex and
+/// pixel shading alone, or anything else (both, as before).
+const AFTER_COMPUTE: u8 = 8;
+const AFTER_DRAWS: u8 = 16;
+const AFTER_BOTH: u8 = AFTER_COMPUTE | AFTER_DRAWS;
+const WORD: u8 = SHADERS | UNNAMED | AFTER_BOTH;
 
 const GLOBAL: u32 = 0;
 const TEXTURE: u32 = 1;
@@ -31,7 +37,7 @@ struct Scope {
 pub(crate) struct Asked(u8);
 
 impl Asked {
-    pub(crate) const ALL: Asked = Asked(SHADERS | UNNAMED);
+    pub(crate) const ALL: Asked = Asked(SHADERS | UNNAMED | AFTER_BOTH);
 
     pub(crate) unsafe fn of(count: u32, groups: *const u8) -> Asked {
         if groups.is_null() || count > MOST {
@@ -70,11 +76,17 @@ impl Asked {
     }
 
     pub(crate) fn from_word(word: u64) -> Asked {
-        Asked(word as u8 & (SHADERS | UNNAMED))
+        Asked(word as u8 & WORD)
     }
 
     pub(crate) fn stages(self) -> u8 {
         self.0 & SHADERS
+    }
+
+    /// Which stages the work after the wait is in, as the `after_scoped`
+    /// argument: 0 when nothing narrower than all shading is known.
+    pub(crate) fn after_bits(self) -> u8 {
+        self.0 & AFTER_BOTH
     }
 
     pub(crate) fn named(self) -> bool {
@@ -105,8 +117,20 @@ fn waited(kind: u32, scope: Scope) -> u8 {
             return 0;
         }
     }
+    // Where the work after the barrier runs. Only a barrier that names compute
+    // shading alone, or vertex and pixel shading alone, narrows it; anything
+    // else (ALL, copies, indirect, raytracing, none) stays as wide as before.
+    const COMPUTE_ONLY: u32 = 0x80;
+    const VERTEX_PIXEL_ONLY: u32 = 0x8 | 0x10;
+    let after = if scope.sync_after != 0 && scope.sync_after & !COMPUTE_ONLY == 0 {
+        AFTER_COMPUTE
+    } else if scope.sync_after != 0 && scope.sync_after & !VERTEX_PIXEL_ONLY == 0 {
+        AFTER_DRAWS
+    } else {
+        AFTER_BOTH
+    };
     if scope.sync_before & !(DRAWING | COMPUTING | SHADING) != 0 {
-        return SHADERS | UNNAMED;
+        return SHADERS | UNNAMED | after;
     }
     let mut stages = 0;
     if scope.sync_before & (COMPUTING | SHADING) != 0 {
@@ -115,7 +139,7 @@ fn waited(kind: u32, scope: Scope) -> u8 {
     if scope.sync_before & (DRAWING | SHADING) != 0 {
         stages |= DRAWS;
     }
-    stages
+    stages | after
 }
 
 #[cfg(windows)]
@@ -152,6 +176,31 @@ pub(crate) fn after(stages: u8) -> D3D12_GLOBAL_BARRIER {
         AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
         AccessAfter: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
     }
+}
+
+/// `VICTORY_BARRIER_NARROW=1`: [`after_scoped`] narrows `SyncAfter`.
+#[cfg(windows)]
+fn narrow() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_BARRIER_NARROW").is_some_and(|v| v == "1"))
+}
+
+/// [`after`], with the work after the wait narrowed to the stages the
+/// barriers named (`Asked::after_bits`): the union over every barrier of the
+/// group, wide when any of them is.
+#[cfg(windows)]
+pub(crate) fn after_scoped(stages: u8, after_bits: u8) -> D3D12_GLOBAL_BARRIER {
+    let mut barrier = after(stages);
+    if narrow() {
+        barrier.SyncAfter = match after_bits & AFTER_BOTH {
+            AFTER_COMPUTE => D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+            AFTER_DRAWS => D3D12_BARRIER_SYNC(
+                D3D12_BARRIER_SYNC_VERTEX_SHADING.0 | D3D12_BARRIER_SYNC_PIXEL_SHADING.0,
+            ),
+            _ => D3D12_BARRIER_SYNC_ALL_SHADING,
+        };
+    }
+    barrier
 }
 
 #[cfg(windows)]

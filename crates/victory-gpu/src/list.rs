@@ -2298,7 +2298,12 @@ pub(crate) fn groups_asked(this: This, count: u32, asked: crate::waits::Asked) {
         match precise {
             Some(precise) => {
                 with_state(this, |_, state| state.synced(asked.stages()));
-                unsafe { crate::waits::record(precise, &crate::waits::after(asked.stages())) };
+                unsafe {
+                    crate::waits::record(
+                        precise,
+                        &crate::waits::after_scoped(asked.stages(), asked.after_bits()),
+                    )
+                };
             }
             None => {
                 with_state(this, |_, state| state.synced(crate::waits::SHADERS));
