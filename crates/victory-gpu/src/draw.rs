@@ -308,6 +308,8 @@ pub(crate) fn in_place_indirect_line(frames: f64) {
     crate::indirect::batch::line(frames);
     #[cfg(feature = "diagnostics")]
     crate::waits::line(frames);
+    #[cfg(feature = "diagnostics")]
+    mesh_groups_line(frames);
     let [all, alone] = [0, 1].map(|i| IN_PLACE_INDIRECT[i].swap(0, Ordering::Relaxed));
     if all == 0 {
         return;
@@ -534,6 +536,42 @@ impl State {
 
 /// Draws recorded on the host GPU since the last frame line.
 static DRAWN: AtomicU64 = AtomicU64::new(0);
+
+/// Diag: title mesh dispatches by their group count, printed with the frame
+/// line (`mesh_groups_line`).
+#[cfg(feature = "diagnostics")]
+static MESH_GROUPS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+
+#[cfg(feature = "diagnostics")]
+fn mesh_groups_count(x: u32) {
+    let b = match x {
+        0..=1 => 0,
+        2 => 1,
+        3..=4 => 2,
+        5..=8 => 3,
+        9..=16 => 4,
+        17..=32 => 5,
+        33..=64 => 6,
+        _ => 7,
+    };
+    MESH_GROUPS[b].fetch_add(1, Ordering::Relaxed);
+}
+
+/// With the frame line: title mesh dispatches per frame by their group
+/// count (how many are too small to fill a wave).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn mesh_groups_line(frames: f64) {
+    let c = MESH_GROUPS
+        .each_ref()
+        .map(|n| n.swap(0, Ordering::Relaxed) as f64 / frames);
+    if c.iter().all(|&v| v == 0.0) {
+        return;
+    }
+    tracing::info!(
+        "mesh dispatches per frame by groups: 1: {:.0}, 2: {:.0}, 3-4: {:.0}, 5-8: {:.0}, 9-16: {:.0}, 17-32: {:.0}, 33-64: {:.0}, 65+: {:.0}",
+        c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]
+    );
+}
 
 /// Draws run on the host so far.
 pub(crate) fn drawn() -> u64 {
@@ -4909,6 +4947,8 @@ impl State {
     /// programs are one-dimensional).
     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
         self.window = None;
+        #[cfg(feature = "diagnostics")]
+        mesh_groups_count(x);
         #[cfg(feature = "diagnostics")]
         self.trace("mesh", x, 0);
         let ran = self.prepare_for(list, false, true)
