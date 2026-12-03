@@ -197,7 +197,7 @@ pub(crate) fn after(stages: u8) -> D3D12_GLOBAL_BARRIER {
 #[cfg(windows)]
 fn narrow() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BARRIER_NARROW").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_BARRIER_NARROW").map_or(true, |v| v != "0"))
 }
 
 /// [`after`], with the work after the wait narrowed to the stages the
