@@ -812,6 +812,13 @@ pub(crate) fn bvh_barriers_take() -> [u64; 2] {
 }
 
 /// `VICTORY_BVH_BARRIER_ALL=1`: a barrier before every node-test shader, as before.
+/// `VICTORY_BVH_STRICT=1`: any shader that can store to buffers (not only by
+/// raw address) makes the next node-test shader barrier first.
+fn bvh_strict() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_STRICT").is_some_and(|v| v == "1"))
+}
+
 fn bvh_barrier_all() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_BARRIER_ALL").is_some_and(|v| v == "1"))
@@ -1965,7 +1972,7 @@ impl State {
                 None
             };
             // This shader's own stores are what the next node-test reader waits for.
-            if writes && t.stores_by_address || crate::pipeline::is_builder(self.pipeline as This) {
+            if writes && (t.stores_by_address || bvh_strict()) || crate::pipeline::is_builder(self.pipeline as This) {
                 self.bvh_clean = false;
             }
             if let Some((param, dwords)) = stage.user_data {
@@ -5306,6 +5313,7 @@ impl State {
 
     /// A buffer was copied to: what was clamped of it ahead is clamped anew.
     pub(crate) fn copied(&mut self) {
+        self.bvh_clean = false;
         self.window = None;
         self.batch = None;
     }
