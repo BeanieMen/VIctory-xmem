@@ -1839,6 +1839,9 @@ pub(crate) fn ready(
     })
 }
 
+/// The builder's per-list mark for a title read (same value `ready` uses).
+const READ: usize = usize::MAX - 0x6d;
+
 /// [`ready`] without the lock, when nothing it could read or do has changed
 /// for this list since its slow call (`memo.epoch`): every key the body
 /// could set for these arguments is set already (the same short-circuits;
