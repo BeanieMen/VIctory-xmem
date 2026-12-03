@@ -1108,7 +1108,12 @@ impl State {
 
     /// A host compute library bound its own pipeline, root signature and heaps.
     pub(crate) fn external_compute(&mut self) {
-        self.bvh_clean = false;
+        // `VICTORY_FSR_KEEP_BVH_CLEAN=1`: the upscale writes no structure the
+        // title's readers touch, so a clean state stays clean across it.
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*KEEP.get_or_init(|| std::env::var_os("VICTORY_FSR_KEEP_BVH_CLEAN").is_some_and(|v| v == "1")) {
+            self.bvh_clean = false;
+        }
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [usize::MAX; 2];
