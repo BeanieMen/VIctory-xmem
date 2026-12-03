@@ -1567,7 +1567,7 @@ pub(crate) fn ready(
     use_: Use,
     threads: Option<[u32; 3]>,
 ) -> Option<Ready> {
-    let memo_on = *MEMO_ON.get_or_init(|| crate::switch::on("VICTORY_MEMO"));
+    let memo_on = *MEMO_ON.get_or_init(|| std::env::var_os("VICTORY_MEMO").is_none_or(|v| v != "0"));
     if memo_on
         && let Some(ready) = memoed(list, heap, addresses, written, constants, use_, threads)
     {
