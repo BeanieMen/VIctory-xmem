@@ -124,6 +124,11 @@ struct List {
     borrow_recording: bool,
     #[cfg(windows)]
     state: std::sync::Mutex<crate::draw::State>,
+    /// True while the last thing recorded into `host` is a global UAV barrier
+    /// made by [`barrier`] or [`sync`] (cleared by anything else that reaches
+    /// the list: [`host_list`]; by a reset and by a cut).
+    #[cfg(windows)]
+    uav_last: std::sync::atomic::AtomicBool,
     /// The parts of the recording before `host`, in order, each closed: the
     /// list is cut at its waits for memory values ([`cut`]).
     #[cfg(windows)]
@@ -172,7 +177,44 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
         return None;
     }
     // SAFETY: the title passes one of our lists.
-    unsafe { (*this.cast::<List>()).host.as_ref() }
+    let list = unsafe { &*this.cast::<List>() };
+    // Anything that reaches the host list may write: the last barrier no
+    // longer ends the recording.
+    list.uav_last.store(false, std::sync::atomic::Ordering::Relaxed);
+    list.host.as_ref()
+}
+
+/// `VICTORY_UAV_DEDUP=1`: a global UAV barrier straight after another one
+/// (nothing recorded between) is left out.
+#[cfg(windows)]
+fn uav_dedup() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_UAV_DEDUP").is_some_and(|v| v == "1"))
+}
+
+/// Left out since the start.
+#[cfg(windows)]
+pub(crate) static UAV_DEDUPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the last thing recorded into the list is a global UAV barrier
+/// (read BEFORE anything else touches the list: [`host_list`] clears it).
+#[cfg(windows)]
+fn uav_was_last(this: This) -> bool {
+    if this.is_null() || !uav_dedup() {
+        return false;
+    }
+    // SAFETY: the title passes one of our lists.
+    unsafe { (*this.cast::<List>()).uav_last.load(std::sync::atomic::Ordering::Relaxed) }
+}
+
+/// Notes that a global UAV barrier now ends the recording.
+#[cfg(windows)]
+fn uav_note_last(this: This) {
+    if this.is_null() || !uav_dedup() {
+        return;
+    }
+    // SAFETY: as above.
+    unsafe { (*this.cast::<List>()).uav_last.store(true, std::sync::atomic::Ordering::Relaxed) };
 }
 
 /// The host side of a submitted list, taken from it: a queue that waits
@@ -370,6 +412,7 @@ fn cut(this: This, wait: ValueWait) {
             "a list is cut at a wait for a memory value"
         );
     }
+    list.uav_last.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(done) = list.host.replace(fresh) {
         let waits = std::mem::replace(&mut list.gate, vec![wait]);
         list.earlier.push(Part { waits, host: done });
@@ -643,6 +686,8 @@ fn boxed(kind: u32, pipeline: This, thin: bool) -> Box<List> {
             std::sync::Mutex::new(state)
         },
         #[cfg(windows)]
+        uav_last: std::sync::atomic::AtomicBool::new(false),
+        #[cfg(windows)]
         earlier: Vec::new(),
         #[cfg(windows)]
         gate: Vec::new(),
@@ -707,6 +752,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
         list.earlier.clear();
         list.gate.clear();
+        list.uav_last.store(false, std::sync::atomic::Ordering::Relaxed);
         if list.borrow_recording && list.host.is_none() {
             list.host = fresh_list();
             if list.host.is_none() {
@@ -811,6 +857,8 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     #[cfg(windows)]
+    let after_uav = uav_was_last(this);
+    #[cfg(windows)]
     if let Some(list) = host_list(this)
         && !barriers.is_null()
     {
@@ -829,8 +877,14 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
         if barriers.iter().any(|b| {
             b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
         }) {
-            host.push(UAV_BARRIER);
-            global_uav = true;
+            if after_uav {
+                // Nothing was recorded since the last global UAV barrier: it
+                // has flushed every shader write there is.
+                UAV_DEDUPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                host.push(UAV_BARRIER);
+                global_uav = true;
+            }
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
         }
@@ -852,6 +906,11 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
             if global_uav {
                 with_state(this, |_, state| state.mark_bvh_clean());
             }
+        }
+        // Transition barriers write nothing: a skipped barrier keeps the last
+        // one's flush valid.
+        if global_uav || after_uav {
+            uav_note_last(this);
         }
     }
     0
@@ -1714,6 +1773,7 @@ extern "system" fn set_pipeline(this: This, pipeline: This) {
 extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size: u64) {
     #[cfg(windows)]
     {
+        let after_uav = uav_was_last(this);
         with_state(this, |_, state| state.synced(crate::waits::SHADERS));
         if let Some(list) = host_list(this) {
             use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
@@ -1738,11 +1798,16 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
                 }
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
             }
-            // SAFETY: the same layout; no resource named.
-            let barrier =
-                unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
-            // SAFETY: an open list.
-            unsafe { list.list.barriers(&[barrier]) };
+            if after_uav {
+                UAV_DEDUPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                // SAFETY: the same layout; no resource named.
+                let barrier =
+                    unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
+                // SAFETY: an open list.
+                unsafe { list.list.barriers(&[barrier]) };
+            }
+            uav_note_last(this);
         }
     }
     let _ = (this, flags, control, address, size);
