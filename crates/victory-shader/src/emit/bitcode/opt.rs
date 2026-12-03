@@ -73,9 +73,16 @@ pub(crate) const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | DOM_LOADS;
 /// `barrier_fence_sites`), not on every barrier of a program that writes UAVs.
 /// Opt in until it is measured.
 pub(crate) const FENCE: u32 = 256;
-pub(crate) const ALL: u32 = MODULE | FIRST | WIDE | FENCE;
+/// Not a pass over the module: `legacy_fmad` keeps the subnormal flush but
+/// skips the legacy zero-factor rule (a zero factor makes the product +0
+/// whatever the other factor, an infinity or no number too), one fused
+/// multiply-add per `v_mad_legacy_f32` where the rule costs two compares, a
+/// third beside them, and two selects. Changes results where a factor is
+/// zero and the other an infinity or no number: opt in until measured.
+pub(crate) const FAST_FMAD: u32 = 512;
+pub(crate) const ALL: u32 = MODULE | FIRST | WIDE | FENCE | FAST_FMAD;
 /// The established passes. WIDE and DOM_LOADS can be compared separately.
-pub(crate) const DEFAULT: u32 = ALL & !(WIDE | DOM_LOADS | FENCE);
+pub(crate) const DEFAULT: u32 = ALL & !(WIDE | DOM_LOADS | FENCE | FAST_FMAD);
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").

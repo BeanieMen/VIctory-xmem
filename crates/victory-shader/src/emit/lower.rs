@@ -6179,8 +6179,14 @@ impl<'a> Lower<'a> {
     /// other factor is (an infinity or no number too).
     fn legacy_fmad(&mut self, a: V, b: V, acc: V) -> V {
         let (a, b, acc) = (self.ftz(a), self.ftz(b), self.ftz(acc));
-        let c = self.cur;
         let fused = self.fmad(a, b, acc);
+        // `opt::FAST_FMAD`: the flush is kept, the legacy zero-factor rule is
+        // not (an infinity or no number times a zero factor gives no number,
+        // not +0).
+        if super::shader_opt() & super::bitcode::opt::FAST_FMAD != 0 {
+            return fused;
+        }
+        let c = self.cur;
         let zero = self.s.m.f32(0);
         let az = self.s.m.cmp(c, pred::OEQ, a, zero);
         let bz = self.s.m.cmp(c, pred::OEQ, b, zero);
