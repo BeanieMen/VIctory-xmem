@@ -68,9 +68,14 @@ pub(crate) const DOM_LOADS: u32 = 128;
 /// The passes over the module.
 pub(crate) const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | DOM_LOADS;
 /// Every pass.
-pub(crate) const ALL: u32 = MODULE | FIRST | WIDE;
+/// Not a pass over the module: the lowering puts the device fence (bit 2) on an
+/// `s_barrier` only where a UAV store or atomic can reach it unfenced (`lower.rs`,
+/// `barrier_fence_sites`), not on every barrier of a program that writes UAVs.
+/// Opt in until it is measured.
+pub(crate) const FENCE: u32 = 256;
+pub(crate) const ALL: u32 = MODULE | FIRST | WIDE | FENCE;
 /// The established passes. WIDE and DOM_LOADS can be compared separately.
-pub(crate) const DEFAULT: u32 = ALL & !(WIDE | DOM_LOADS);
+pub(crate) const DEFAULT: u32 = ALL & !(WIDE | DOM_LOADS | FENCE);
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").

@@ -630,6 +630,10 @@ struct Lower<'a> {
     tail: Vec<Option<usize>>,
     /// The program writes UAVs: barriers fence them too.
     writes_uavs: bool,
+    /// Per `s_barrier` site (block, instruction): whether a UAV store or
+    /// atomic can reach it without a fencing barrier in between
+    /// ([`barrier_fence_sites`]); made at the first barrier.
+    barrier_fence: Option<HashSet<(usize, usize)>>,
     raw_typed_loads: bool,
     /// src0 of the current instruction as DPP fetched it.
     src0: Option<V>,
@@ -2355,6 +2359,45 @@ fn unsupported(offset: usize, what: Why) -> Stop {
     Stop::Fail(ShaderError::Unsupported { offset, what })
 }
 
+/// The `s_barrier` sites (block, instruction) that a UAV store or atomic
+/// can reach with no fencing `s_barrier` in between: forward dataflow over
+/// the CFG to a fixed point (a loop back edge carries a store round to the
+/// barrier above it). Barriers in `no_barrier` blocks emit nothing and so
+/// clear nothing. Same store test as `writes_uavs`.
+fn barrier_fence_sites(p: &Program, no_barrier: &HashSet<usize>) -> HashSet<(usize, usize)> {
+    let stores = |i: &Inst| {
+        matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
+            && (i.name().contains("store") || i.name().contains("atomic"))
+    };
+    let n = p.blocks.len();
+    let mut out = vec![false; n];
+    let mut sites = HashSet::new();
+    loop {
+        let mut changed = false;
+        sites.clear();
+        for b in 0..n {
+            let mut dirty = p.blocks[b].preds.iter().any(|&q| out[q]);
+            for (i, inst) in p.blocks[b].insts.iter().enumerate() {
+                if stores(inst) {
+                    dirty = true;
+                } else if inst.name() == "s_barrier" && !no_barrier.contains(&b) {
+                    if dirty {
+                        sites.insert((b, i));
+                    }
+                    dirty = false;
+                }
+            }
+            if dirty && !out[b] {
+                out[b] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return sites;
+        }
+    }
+}
+
 impl<'a> Lower<'a> {
     fn new(x: &'a Parts<'a>, idx: &'a LowerIndex, bad: &'a HashMap<Value, Why>) -> Self {
         let p = x.p;
@@ -2666,6 +2709,7 @@ impl<'a> Lower<'a> {
             rpo: vec![usize::MAX; p.blocks.len()],
             tail: vec![None; p.blocks.len()],
             writes_uavs,
+            barrier_fence: None,
             raw_typed_loads,
             src0: None,
             console_lanes,
@@ -7900,7 +7944,22 @@ impl<'a> Lower<'a> {
                 // Thread-group sync with a shared-memory fence, and a UAV
                 // fence when the program writes UAVs (the waits before an
                 // s_barrier make those writes visible on the console).
-                let mode = if self.writes_uavs { 1 | 2 | 8 } else { 1 | 8 };
+                // The device fence (bit 2) only where a UAV write can reach
+                // this barrier unfenced; always in the ray-tracing structure
+                // builder, whose threads rely on it.
+                let fence = self.writes_uavs && {
+                    if super::shader_opt() & super::bitcode::opt::FENCE == 0
+                        || crate::spill::is_spilled(self.x.native)
+                    {
+                        true
+                    } else {
+                        let (p, no_barrier) = (self.x.p, &self.no_barrier);
+                        self.barrier_fence
+                            .get_or_insert_with(|| barrier_fence_sites(p, no_barrier))
+                            .contains(&(b, i))
+                    }
+                };
+                let mode = if fence { 1 | 2 | 8 } else { 1 | 8 };
                 // Without the wait for the group (bit 0) where not every
                 // lane arrives, or where the switch says so.
                 let mode = self.s.m.i32(mode);
