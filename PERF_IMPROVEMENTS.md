@@ -83,3 +83,45 @@ Source: an outside code audit of the perf branch. Every claim is a hypothesis un
 | 49 | fat LTO, target-cpu=native, PGO | QUEUED | build-flag test, quality-neutral; needs a baseline rebuild comparison |
 
 Order after B10: (a) default VICTORY_MEMO on and CARD_KEPT 9216, (b) um_all4 knob A/B (12), (c) CROWDED counter then fix (11), (d) place.rs and indirect.rs barrier removals (4, 5) after reviewer eyes, (e) build flags (49), (f) CPU-side batch (7, 13, 39, 41, 43).
+
+
+## Status checklist (2026-12-03 22:30 IST)
+
+Legend: ✅ pass / done, ❌ fail / rejected, ➖ neutral, ⏳ testing or queued, 🔒 env-gated off by default. Visual check of the B8-B12 runs: CLEAN (no flicker, no odd geometry), reported by the user.
+
+### Benched
+- ✅ AddressHash root/sweep tables (712406d): default on, ~0% at 4K (CPU-bound only)
+- ✅ nosam off / resizable BAR (0390c05, d23017a): default on, +3-4.5% avg
+- ✅ Memo fast path 0008b: default on (VICTORY_MEMO=0 turns off), lows +12%, repeated twice, visually clean
+- ✅ Memory bundle PAGES_SEEN=1, PASS_MS=200, CARD_KEPT_MB=9216, MOVE_MB=64: avg +4-5%, applied via bench env
+- ❌ MOVE_MB=128 (B6): avg up, 1% low 9.1, not shipped
+- ❌ LATE_MOST 512 + LATE_FENCE=1: lows worse, reverted
+- ❌ um_all4 DECAY+SWAP+ADAPTIVE (B11): lows down, stay off 🔒
+- ➖ Priority gates POOL / HEAP_SYNC / AHEAD / XMA (0004, 0007, 0009, 0010): neutral, 🔒 off
+- ➖ PLACE_TRIM + INDIRECT_TRIM (B12, audit 4/5): 20.8/11.6 vs 20.6/11.4, neutral, 🔒 off
+- ✅ BVH-aware UAV barrier skip (6fcf1c3): kept, RT cold at nort
+- ✅ Unwatched-refresh gate (5d8e336): kept, default 1, 0% here
+- ✅ B7 stack (jobs batched take, translator priority, card page-job barrier narrowing, counted-loop v14, heaps dedup, thin priority): 20.2/10.7 vs ref 17.9/9.8, default on
+- ⏳ Fat LTO + target-cpu=native (audit 49): B13 running, uncommitted
+- ⏳ Sweep full-drain interval 1500 to 8000 ms: testing
+- ❌ GPU clock pinning theory: not a bug. LATE_LOW batching, present-path trim: dropped
+
+### Default on
+- AddressHash, nosam off, memo, jobs batched take, translator priority, heaps dedup, card barrier narrowing, counted-loop, BVH skip, lane poll (0005)
+
+### Env-gated, off by default
+- 🔒 PAGE_MOVE_MB, PAGES_SEEN, PAGE_PASS_MS, CARD_KEPT_MB (bench env only)
+- 🔒 POOL / HEAP_SYNC / AHEAD / XMA priority
+- 🔒 um_all4 knobs, PLACE_TRIM, INDIRECT_TRIM
+- 🔒 UNWATCHED_EVERY>1
+- 🔒 VICTORY_BARRIER_FENCE (audit 25): ported, uncommitted, not yet compiled or benched
+- ⏳ UAV_DEDUP and BARRIER_NARROW (audit 3): patches in hand, not yet ported
+
+### Audit candidates (49)
+- ✅ done: 10 (CARD_KEPT knob), 18 part, 48 part
+- ⏳ testing: 4, 5 (B12 neutral), 25 (ported, gated), 49 (B13)
+- ⏳ queued: 7, 13, 15, 16, 17, 21, 22, 28, 31, 35, 36, 38, 39, 40, 41, 43, 44, 46, 47
+- ⏳ queued, patch in hand: 3 (viable, union rule, reviewer before default-on), NULL-UAV dedup (new)
+- 🔍 measure first: 34 (nonuniform diag)
+- HOLD: 1 (do not narrow, bvh relies on it), 2 (needs flag decoding), 8, 14, 20, 23, 24, 26 (likely N/A, BVH builder off), 32 (user decision), 37, 42, 45
+- ❌ rejected: 6, 9, 11 (w_crowd=0), 12 (B11 fail), 19, 27 (WIDE worthless), 29 rest, 30, 33
