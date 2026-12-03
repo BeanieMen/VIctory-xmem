@@ -177,3 +177,11 @@ Legend: ✅ pass / done, ❌ fail / rejected, ➖ neutral, ⏳ testing or queued
 - ⏳ 47 scratch allocations: CPU
 - ✅ 48 SipHash hot maps: partly done (AddressHash 712406d)
 - ❌ 49 fat LTO + native: B13 20.6/10.9, lowest 8.8, no gain, reverted
+
+### In flight / queued (22:30 IST)
+- ⏳ B14: VICTORY_SHADER_OPT=191 (DOM_LOADS) warm vs warm, run twice, first is cold
+- ⏳ B15: barrier-fence (audit 25, SHADER_OPT bit 256), built, plus visual check of barrier compute passes
+- ⏳ Port UAV_DEDUP and BARRIER_NARROW (audit 3), gated off; reviewer before default-on
+- ⏳ Diag run: waits Groups/frame breakdown, Syncs count, Shader.nonuniform_handles sum (audit 34)
+- ⏳ CPU batch: 7, 13, 39, 41, 43, 46, 47; shader batch: 28, 31, 35, 36, 38; 40 with/without; 15, 16, 17, 21, 22
+- ⏳ Sweep drain 8000 ms test
