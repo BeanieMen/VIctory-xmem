@@ -428,6 +428,11 @@ pub(crate) struct State {
     reflection_miss: Option<ID3D12Resource>,
     /// What the host list has: pipeline, root signature, heaps.
     host_pipeline: usize,
+    /// True once a global UAV barrier has been recorded in this host list
+    /// and nothing since may have written title memory by address or built
+    /// the BVH (`Default` is false: a new or reset list always barriers
+    /// before its first card-node-test shader).
+    bvh_clean: bool,
     /// Graphics, compute.
     host_roots: [usize; 2],
     host_heaps: [usize; 2],
@@ -796,6 +801,22 @@ fn dropped(pipeline: usize) {
 /// Dispatches run on the host so far.
 static DISPATCHED: AtomicU64 = AtomicU64::new(0);
 
+/// Since the last frame line: global UAV barriers recorded before shaders
+/// that run the card's node test, and the ones left out because nothing
+/// had written title memory since the last one.
+static BVH_BARRIERS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// `[recorded, skipped]` since the last call (for the frame line).
+pub(crate) fn bvh_barriers_take() -> [u64; 2] {
+    [0, 1].map(|i| BVH_BARRIERS[i].swap(0, Ordering::Relaxed))
+}
+
+/// `VICTORY_BVH_BARRIER_ALL=1`: a barrier before every node-test shader, as before.
+fn bvh_barrier_all() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_BARRIER_ALL").is_some_and(|v| v == "1"))
+}
+
 pub(crate) fn dispatched() -> u64 {
     DISPATCHED.load(Ordering::Relaxed)
 }
@@ -1074,6 +1095,7 @@ impl State {
 
     /// A host compute library bound its own pipeline, root signature and heaps.
     pub(crate) fn external_compute(&mut self) {
+        self.bvh_clean = false;
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [usize::MAX; 2];
@@ -1311,6 +1333,7 @@ impl State {
         self.vertex_set = None;
         self.index_set = None;
         self.settled = (u64::MAX, 0, 0);
+        self.bvh_clean = false;
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
@@ -1906,7 +1929,12 @@ impl State {
                 let ready = self.memory_ready(list, t, compute, use_);
                 #[cfg(feature = "diagnostics")]
                 BURST_PARTS[1].fetch_add(readying.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                if uses_card {
+                // Only after something that may have written the structures
+                // (a builder, a store by address, a host library): readers
+                // in a row share one barrier.
+                if uses_card && (!self.bvh_clean || bvh_barrier_all()) {
+                    BVH_BARRIERS[0].fetch_add(1, Ordering::Relaxed);
+                    self.bvh_clean = true;
                     let barrier = D3D12_RESOURCE_BARRIER {
                         Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                         ..Default::default()
@@ -1914,6 +1942,8 @@ impl State {
                     // SAFETY: an open list; global UAV barrier flushes BVH builder writes
                     // before hardware image_bvh64_intersect_ray reads raw title addresses.
                     unsafe { l.ResourceBarrier(&[barrier]) };
+                } else if uses_card {
+                    BVH_BARRIERS[1].fetch_add(1, Ordering::Relaxed);
                 }
                 match ready {
                     Some(ready) => Some(ready),
@@ -1928,6 +1958,10 @@ impl State {
             } else {
                 None
             };
+            // This shader's own stores are what the next node-test reader waits for.
+            if writes || crate::pipeline::is_builder(self.pipeline as This) {
+                self.bvh_clean = false;
+            }
             if let Some((param, dwords)) = stage.user_data {
                 // (A root signature holds 64 dwords.)
                 let mut room = [0u32; 64];

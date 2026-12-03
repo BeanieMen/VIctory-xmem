@@ -7569,6 +7569,14 @@ impl Meter {
                 slow[1] as f64 / 1e3 / frames,
                 slow[2] as f64 / 1e3
             );
+            {
+                let [recorded, skipped] = crate::draw::bvh_barriers_take();
+                tracing::info!(
+                    "node-test UAV barriers per frame: {:.1} recorded, {:.1} left out (VICTORY_BVH_BARRIER_ALL=1: none left out)",
+                    recorded as f64 / frames,
+                    skipped as f64 / frames
+                );
+            }
             tracing::info!(
                 "host copies in the card's memory: {} copies {} MB; per frame: {:.1} MB sent up in {:.0} ranges",
                 card[2],
