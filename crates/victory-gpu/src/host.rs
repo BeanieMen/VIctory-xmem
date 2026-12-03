@@ -3380,6 +3380,13 @@ fn land() {
 /// that a thread waiting for a landing may hold, so the landing thread
 /// leaves them to this one.
 fn late_helper() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+    };
+    // What it does unblocks the thread that sends and, behind it, the
+    // title's threads that wait for room: as high as that one.
+    // SAFETY: this thread's own priority.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
     crate::cores::keep_on_fast_cores("victory-late-wait");
     loop {
         {
@@ -3456,6 +3463,13 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
 /// anything a caller of [`Host::settle`] may hold: resetting the landed
 /// lists and looking at what queues stand at are left to [`late_helper`].
 fn relay_worker() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+    };
+    // The title's threads wait for landings ("lists in the air") and the
+    // thread that sends is fed by them: as high as that one.
+    // SAFETY: this thread's own priority.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
     crate::cores::keep_on_fast_cores("victory-relay");
     let Some(host) = host() else {
         return;
