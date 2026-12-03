@@ -975,9 +975,10 @@ fn heap_buffer_pass(
     // the garbage ended runs (the card stopped answering 14-90 frames
     // into the opening cutscene; with every frame it ran on). The pass
     // costs some 30 ms a frame this way.
-    let every = 1;
+    // Throttled by VICTORY_UNWATCHED_EVERY (1: every frame, as above).
+    let every = crate::host::unwatched_every();
     let mut found = Vec::with_capacity(spans.len());
-    let mut next_unwatched = std::collections::HashMap::new();
+    let mut next_unwatched = std::collections::HashMap::default();
     for (shadow, from, to) in spans.values() {
         if every > 1 && shadow.unwatched() {
             let id = shadow.id();

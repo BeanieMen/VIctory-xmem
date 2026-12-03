@@ -6178,6 +6178,19 @@ impl std::hash::Hasher for AddressHash {
     }
 }
 
+/// Unwatched memory is refreshed every Nth frame
+/// (`VICTORY_UNWATCHED_EVERY`, every frame without it).
+pub(crate) fn unwatched_every() -> u64 {
+    static EVERY: OnceLock<u64> = OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("VICTORY_UNWATCHED_EVERY")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|&n: &u64| n >= 1)
+            .unwrap_or(1)
+    })
+}
+
 /// Since the last frame-rate line, nanoseconds of the submitting thread's
 /// preparing, by part ([`split`]).
 #[cfg(feature = "diagnostics")]
