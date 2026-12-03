@@ -1809,7 +1809,16 @@ fn two_sided(start: u64, len: u64, by_address: bool) -> Option<Arc<Shadow>> {
     let host = host()?;
     // At most so much on the card's own memory, and while it has room; past
     // that the side shaders see is in the PC's memory.
-    let most = 4294967296;
+    // `VICTORY_SHADOW_CARD_MB` raises or lowers this cap (MiB, default 4096).
+    let most = {
+        static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *MOST.get_or_init(|| {
+            std::env::var("VICTORY_SHADOW_CARD_MB")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map_or(4294967296, |mb| mb << 20)
+        })
+    };
     let size = len.next_multiple_of(1 << 16);
     let room = host
         .video_memory()
