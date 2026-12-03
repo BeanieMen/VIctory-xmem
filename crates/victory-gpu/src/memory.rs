@@ -237,6 +237,16 @@ struct Held {
     theirs: bool,
 }
 
+fn warm_frames() -> u64 {
+    static ON: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("VICTORY_WARM_FRAMES")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    })
+}
+
 struct Walked {
     len: u64,
     frame: u64,
@@ -792,6 +802,10 @@ impl Memory {
     }
 
     fn warm(&mut self) {
+        // VICTORY_WARM_FRAMES=N: heat only walked structures used in the last N
+        // frames (default 0: all, as before). Unmeasured.
+        let recent = warm_frames();
+        let frame = self.frame;
         for (&address, packed) in &self.packed {
             crate::um::heat(address, packed.len);
         }
@@ -821,7 +835,9 @@ impl Memory {
             }
         }
         for (&address, walked) in &self.walked {
-            crate::um::heat(address, walked.len);
+            if recent == 0 || walked.frame.saturating_add(recent) >= frame {
+                crate::um::heat(address, walked.len);
+            }
         }
     }
 
@@ -1788,15 +1804,16 @@ pub(crate) fn ready(
         list.arena_uses
             .store(true, std::sync::atomic::Ordering::Release);
     }
-    m.heaps.insert(
-        key,
-        (
-            base,
-            m.copies.len() as u32,
-            m.card_pages.len(),
-            m.stretches.len(),
-        ),
+    let now = (
+        base,
+        m.copies.len() as u32,
+        m.card_pages.len(),
+        m.stretches.len(),
     );
+    // (Most calls change nothing: skip the hash insert.)
+    if m.heaps.get(&key) != Some(&now) {
+        m.heaps.insert(key, now);
+    }
     // Every copy by every list that has come to by-address memory, whoever
     // numbered it: an arena another list made while this one was being
     // recorded was brought up to date by that list's submission alone, which

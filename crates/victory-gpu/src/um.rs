@@ -1834,6 +1834,19 @@ pub(crate) fn heat(at: u64, len: u64) {
     residency::heat(at as usize, len as usize);
 }
 
+/// Heat for a buffer view's range: `VICTORY_HEAT_VIEW_MB=N` caps it at N MiB
+/// from its start (default: whole range, as before). Unmeasured.
+pub(crate) fn heat_view(at: u64, len: u64) {
+    static CAP: OnceLock<u64> = OnceLock::new();
+    let cap = *CAP.get_or_init(|| {
+        std::env::var("VICTORY_HEAT_VIEW_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map_or(u64::MAX, |mb| mb << 20)
+    });
+    residency::heat(at as usize, len.min(cap) as usize);
+}
+
 pub(crate) fn heat_from(at: usize, len: usize) {
     residency::heat(at, len.min(2 << 20));
 }
