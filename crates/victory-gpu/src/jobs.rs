@@ -55,7 +55,21 @@ impl Pool {
             // (A helper that is not there is only missed.)
             let _ = std::thread::Builder::new()
                 .name(format!("{name}-{i}"))
-                .spawn(move || pool.help());
+                .spawn(move || {
+                    // The thread that sends waits for these: as high as it
+                    // (`VICTORY_POOL_PRIORITY=1`), against the title's own
+                    // threads at the default.
+                    if crate::switch::on("VICTORY_POOL_PRIORITY") {
+                        use windows_sys::Win32::System::Threading::{
+                            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+                        };
+                        // SAFETY: this thread's own priority.
+                        unsafe {
+                            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL)
+                        };
+                    }
+                    pool.help()
+                });
         }
         pool
     }
