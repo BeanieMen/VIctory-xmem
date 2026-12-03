@@ -4085,7 +4085,7 @@ impl Host {
         if !behind {
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
-        } else if now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
+        } else if now_ms() > SWEPT.load(Ordering::Relaxed) + 8000 {
             // With the present sent ahead nothing else brings a moment
             // with nothing in the air: one is made for the sweep.
             self.settle(WHY_SYNC);
