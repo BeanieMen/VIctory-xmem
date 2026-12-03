@@ -675,6 +675,21 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("victory XMA decoder".into())
                 .spawn(|| {
+                    // A pump fills 2.7 ms blocks; a scheduling delay past
+                    // the ring's slack is a crackle. As high as the
+                    // submission threads (`VICTORY_XMA_PRIORITY=1`), against
+                    // the title's own threads at the default.
+                    let raised = std::env::var_os("VICTORY_XMA_PRIORITY")
+                        .is_some_and(|v| v != "0");
+                    if raised {
+                        // SAFETY: a plain call on our own thread.
+                        unsafe {
+                            windows_sys::Win32::System::Threading::SetThreadPriority(
+                                windows_sys::Win32::System::Threading::GetCurrentThread(),
+                                windows_sys::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL,
+                            );
+                        }
+                    }
                     loop {
                         xma().pump();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
