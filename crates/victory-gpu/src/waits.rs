@@ -281,8 +281,11 @@ pub(crate) fn line(frames: f64) {
     if c.iter().all(|&v| v == 0.0) {
         return;
     }
+    let probe = crate::list::GROUPS_PROBE
+        .each_ref()
+        .map(|c| c.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
     tracing::info!(
-        "waits per frame (precise {}): {:.0} barrier group calls of the title ({:.0} wait for nothing, {:.0} for compute, {:.0} for draws too, {:.0} for every shader), {:.0} pipeline syncs; clamp passes: {:.0} after a wait of their own, {:.0} as recorded",
+        "waits per frame (precise {}): {:.0} barrier group calls of the title ({:.0} wait for nothing, {:.0} for compute, {:.0} for draws too, {:.0} for every shader), {:.0} pipeline syncs; clamp passes: {:.0} after a wait of their own, {:.0} as recorded; global barriers recorded: {:.0} with work since the last flush, {:.0} with nothing",
         precise(),
         c[0],
         c[1],
@@ -291,7 +294,9 @@ pub(crate) fn line(frames: f64) {
         c[4],
         c[5],
         c[6],
-        c[7]
+        c[7],
+        probe[0],
+        probe[1]
     );
     let mut seen: Vec<_> = SEEN
         .lock()

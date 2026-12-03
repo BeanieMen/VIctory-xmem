@@ -196,6 +196,12 @@ fn uav_dedup() -> bool {
 #[cfg(windows)]
 pub(crate) static UAV_DEDUPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Diag (S0-A): enhanced-path global barrier recordings, [with something
+/// recorded since the last flush, with nothing since (`uav_last`)].
+#[cfg(all(windows, feature = "diagnostics"))]
+pub(crate) static GROUPS_PROBE: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 /// Whether the last thing recorded into the list is a global UAV barrier
 /// (read BEFORE anything else touches the list: [`host_list`] clears it).
 #[cfg(windows)]
@@ -2363,12 +2369,30 @@ pub(crate) fn groups_asked(this: This, count: u32, asked: crate::waits::Asked) {
         match precise {
             Some(precise) => {
                 with_state(this, |_, state| state.synced(asked.stages()));
+                // Diag (S0-A): would this global barrier have anything to
+                // wait for? `uav_last` says nothing was recorded into the
+                // list since the last global flush.
+                #[cfg(feature = "diagnostics")]
+                {
+                    let redundant = !this.is_null()
+                        && unsafe {
+                            (*this.cast::<List>()).uav_last.load(std::sync::atomic::Ordering::Relaxed)
+                        };
+                    GROUPS_PROBE[redundant as usize]
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 unsafe {
                     crate::waits::record(
                         precise,
                         &crate::waits::after_scoped(asked.stages(), asked.after_bits()),
                     )
                 };
+                #[cfg(feature = "diagnostics")]
+                if !this.is_null() {
+                    unsafe {
+                        (*this.cast::<List>()).uav_last.store(true, std::sync::atomic::Ordering::Relaxed)
+                    };
+                }
             }
             None => {
                 with_state(this, |_, state| state.synced(crate::waits::SHADERS));
