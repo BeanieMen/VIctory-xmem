@@ -289,19 +289,27 @@ impl<W: Work> Lane<W> {
 
     /// Looks at the line for as long as the process runs.
     fn serve(&self) -> ! {
+        // How often a blocked line is looked at again (the CPU can meet a
+        // memory value wait by a write, without a call of ours):
+        // `VICTORY_LANE_POLL_MS` (0: only when poked - a wait met only by
+        // such a write then stands until the next landing or entry).
+        let poll: u64 = std::env::var("VICTORY_LANE_POLL_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
         let mut idling = false;
         loop {
             let (asked, limit) = {
                 let mut state = self.lock();
                 while state.asked == state.served {
-                    if state.items.is_empty() && !idling {
+                    if !idling && (state.items.is_empty() || poll == 0) {
                         state = self.work.wait(state).unwrap_or_else(|e| e.into_inner());
                     } else {
                         // It stands at something the CPU may write without
                         // a call of ours.
                         let (back, out) = self
                             .work
-                            .wait_timeout(state, Duration::from_millis(1))
+                            .wait_timeout(state, Duration::from_millis(poll.max(1)))
                             .unwrap_or_else(|e| e.into_inner());
                         state = back;
                         if out.timed_out() {
