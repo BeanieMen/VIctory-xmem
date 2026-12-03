@@ -158,6 +158,13 @@ pub(super) static READERS: [std::sync::atomic::AtomicU64; 5] =
 ///
 /// # Safety
 /// An open list.
+/// `VICTORY_PLACE_TRIM=1`: leave out the global wait that follows the COPY_DEST to COPY_SOURCE transition
+/// of a placed buffer copy; the transition already orders the copy's write before its read (off by default).
+fn trim_place_waits() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_PLACE_TRIM"))
+}
+
 unsafe fn wait_for_all(host: &Host, list: &ID3D12GraphicsCommandList) {
     static ENHANCED: OnceLock<bool> = OnceLock::new();
     let enhanced = *ENHANCED.get_or_init(|| {
@@ -273,7 +280,9 @@ impl HostList {
                             D3D12_RESOURCE_STATE_COPY_DEST,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
                         )]);
-                        wait_for_all(host, &self.list);
+                        if !trim_place_waits() {
+                            wait_for_all(host, &self.list);
+                        }
                         self.list
                             .CopyBufferRegion(&to.buffer, at, &between, 0, len as u64);
                     }
@@ -337,7 +346,9 @@ impl HostList {
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             )]);
-            wait_for_all(host, &self.list);
+            if !trim_place_waits() {
+                wait_for_all(host, &self.list);
+            }
         }
         Some(between)
     }
