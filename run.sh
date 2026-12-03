@@ -114,7 +114,7 @@ if [ -f "$root/run.conf" ]; then
 fi
 export VICTORY_MENU_FILE=$(win "$root/run.conf") VICTORY_MENU_STATE=$(win "$root/local") VICTORY_MENU_DEFS=$(win "$root/run.conf.default")
 for kv in "$@"; do case "$kv" in *=*) export "$kv";; esac; done
-if [ "${VICTORY_RADV_NOSAM:-1}" = "1" ]; then
+if [ "${VICTORY_RADV_NOSAM:-0}" = "1" ]; then
   export RADV_PERFTEST="${RADV_PERFTEST:+$RADV_PERFTEST,}nosam"
 fi
 # A benchmark run (VICTORY_BENCH=rt|nort): PortWatch's settings over the
