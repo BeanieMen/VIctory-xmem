@@ -168,6 +168,18 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if crate::host::host().is_some() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+        {
+            // Diag: submissions and lists by the title's queue kind (async compute scoping).
+            static SUBS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+            static LISTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+            let k = (queue(this).kind as usize).min(3);
+            let n = SUBS[k].fetch_add(1, Ordering::Relaxed) + 1;
+            LISTS[k].fetch_add(u64::from(count), Ordering::Relaxed);
+            if n.is_power_of_two() && n >= 64 {
+                let g = |a: &[AtomicU64; 4]| [0, 1, 2, 3].map(|i| a[i].load(Ordering::Relaxed));
+                tracing::info!(kind = k, subs = ?g(&SUBS), lists = ?g(&LISTS), "title submissions by queue kind");
+            }
+        }
         behind::submit(this, lists);
         return;
     }
