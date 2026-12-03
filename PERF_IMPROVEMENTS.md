@@ -15,9 +15,70 @@ Rule: PASS needs the gain repeated unless it is over ~5%; defaults only change o
 | 6 | Sweep full-drain interval 1500 to 8000 ms | TESTING | - | drain ~1 frame in 27 lands in the 1% low; longer interval, memory-growth watch |
 | 7 | Memory bundle B6: PAGES_SEEN=1 + MOVE_MB=128 + PASS_MS=200 + CARD_KEPT_MB=9216 | SPLIT: avg PASS, lows FAIL (not shipped as-is) | avg 19.4 (+8% vs ref 17.9), 1% low 9.1 (-7%) | residency knobs give the avg; MOVE_MB=128 holds the page-write guard about 4x longer and lands in the lows. Use MOVE_MB=64 |
 | 8 | B7 full stack at 872f711: bvh v4 + relay/late-wait priority (0001) + jobs batched take (0002) + translator priority (0003) + card page-job barrier narrowing + counted-loop (wrap-safe, TRANSLATOR_VERSION 14) + heaps dedup (0006) + um_all4 (off) + MOVE_MB=64 + the memory knobs | PASS (one run, LOG=info; repeat pending) | avg 20.2 / 1% low 10.7 (run 20261203-214203): +12.8% avg, +9.2% lows vs ref 17.9/9.8; +15.4% / +10.3% vs original 17.5/9.7 | stacked on request, so no per-patch attribution. Only wait left is "256 lists in the air" (GPU backpressure, about 22 ms/frame). Relay read-backs and lists 2.48 ms/frame |
-| 9 | B8: B7 plus VICTORY_MEMO=1 (0008b) and priority gates POOL/HEAP_SYNC/AHEAD/XMA (0004, 0007, 0009, 0010) at 210fbd9, 2-min measured run | TESTING | - | memo needs a screenshot check for builder/BVH glitches; bisect via the gates if it regresses |
+| 9 | B8: B7 plus VICTORY_MEMO=1 (0008b) and priority gates POOL/HEAP_SYNC/AHEAD/XMA (0004, 0007, 0009, 0010) at 210fbd9, 2-min measured run | PASS for memo (see 10-11) | avg 20.8 / lows 11.5 (2-min run 20261203-215143) | memo needs a screenshot check for builder/BVH glitches; bisect via the gates if it regresses |
+| 10 | B9: B8 with VICTORY_MEMO off (priority gates on) | A/B control | avg 20.6 / 1% low 10.2, lowest 10.9 (run 20261203-215659) | the four priority gates alone are neutral vs B7 (within noise) |
+| 11 | Memo fast path (0008b, VICTORY_MEMO=1) | PASS, repeated | B8 20.8/11.5 and B10 20.6/11.4 (lowest 15.0 and 14.4) vs memo-off B9 20.6/10.2 (lowest 10.9): lows +12%, avg unchanged | skips the builder's repeated work, which removes the worst-second stalls. Made default on, VICTORY_MEMO=0 turns it off. Screen check for builder/BVH glitches still owed |
 | - | GPU clock pinning theory | NOT A BUG | - | 2485 MHz at 95-99% busy under load; 500 MHz was idle downclock |
 | - | LATE_LOW wakeup batching | DROPPED | - | waits are few and long (~3/frame, 22 ms), not many and short |
 | - | Present-path trim, list.rs UAV elision | DROPPED | - | nothing redundant / unverifiable (patch-prep) |
 | - | Barrier joining "restore" | NO-OP | - | already unconditional since 2773fdf |
 | - | Memory-residency knobs (CARD_KEPT, PAGE_MOVE_MB, RESERVE) | QUEUED | - | strongest stall-inside-lists lead; log lines needed first |
+
+
+## External audit candidates (user-supplied, 49 items, triaged 2026-12-03)
+
+Source: an outside code audit of the perf branch. Every claim is a hypothesis until read in code. Status: DONE = already in tree, INFLIGHT = being benched, QUEUED = credible, will bench, HOLD = needs a reviewer or a diag first, REJECTED = with reason. Context: the bench is GPU-bound at 4K (about 22 ms/frame of "256 lists in the air"), so CPU-side items mostly help the lows, not the average.
+
+| # | Item | Status | Why |
+|---|------|--------|-----|
+| 1 | NULL UAV barrier on any buffer barrier (list.rs barrier) | HOLD | same site as the earlier list.rs elision that was dropped as unverifiable; vkd3d culls some barriers already; needs the reviewer on correctness |
+| 2 | Unconditional UAV barrier in list::sync | HOLD | same as 1, and it is a console sync so narrowing can change ordering |
+| 3 | waits::after always widens to ALL_SHADING | HOLD | verify the Asked bits first; ordering risk |
+| 4 | wait_for_all (SYNC_ALL) right after COPY_DEST to COPY_SOURCE in place_copy/place_source | QUEUED | confirmed in code at host/place.rs 276 and 340; the transition already orders the copy; needs a check that the global barrier is not covering placed-resource aliasing |
+| 5 | uav_barrier before UAV to INDIRECT_ARGUMENT transition in indirect.rs | QUEUED, indirect researcher | confirmed at indirect.rs 617-624; batch.rs already runs without it |
+| 6 | ambient.rs global barriers and 16-thread group | REJECTED for now | only active when the ambient stand-in is on; not on in the bench |
+| 7 | unbatched ensure_state barriers | QUEUED | CPU-side, small |
+| 8 | extra RENDER_TARGET/COPY_DEST hops on the 4K back buffer | HOLD | possible DCC cost on the 4K target every frame; needs the present path read |
+| 9 | route compute queues to a host compute queue | REJECTED for now | large change, ordering risk, GPU already saturated |
+| 10 | CARD_KEPT 12 GiB cap | DONE | VICTORY_CARD_KEPT_MB knob (bcce184), 9216 used in B6 to B10. Making 9216 the default is QUEUED |
+| 11 | CROWDED never cleared | QUEUED | confirmed: set in shown() at um/residency.rs 261, no clear anywhere; pages ever aliased in more than 4 views never promote. Needs a counter of CROWDED pages first |
+| 12 | adaptive / decay / swap off by default | INFLIGHT | in tree via um_all4 (872f711), knobs untested; next A/B |
+| 13 | tick() builds vectors on non-pass ticks | QUEUED | CPU-side, trivial |
+| 14 | RUN 1 MiB cap and MOVING write lock | HOLD | ties to the MOVE_MB guard that hurt lows in B6; test with care |
+| 15 | 3 GiB render-target reservation, 20 s settle | QUEUED | cheap knob if it is one |
+| 16 | between() bypasses card_pool | QUEUED | with 4 |
+| 17 | unpooled 64 KiB upload buffers in card::add | QUEUED | CPU-side |
+| 18 | per-page card::record dispatches | DONE (part) | barrier narrowing in 22437d2; fresh-page CopyBufferRegion is the open extension |
+| 19 | COPY queue for uploads | REJECTED for now | large change |
+| 20 | send::take gap coalescing | HOLD | needs a measurement |
+| 21 | vectorize digest() | QUEUED | CPU-side |
+| 22 | per-mip detile on refresh | QUEUED | CPU-side |
+| 23 | update_free latches NOT_WATCHED | HOLD | needs a log to show it happens |
+| 24 | REST 5 s pool retention, zeroing | HOLD | memory-growth risk |
+| 25 | s_barrier over-fenced | HOLD, shader reviewer | correctness risk on LDS barriers |
+| 26 | double fence around atomics | HOLD, shader reviewer | correctness risk |
+| 27 | opt::WIDE off | HOLD, shader reviewer | the off default was deliberate; needs a diff of what it breaks |
+| 28 | scalar cbufferLoadLegacy | QUEUED | shader |
+| 29 | DOM_LOADS off, weak folding | HOLD, shader reviewer | as 27 |
+| 30 | no fast-math flags | REJECTED for now | changes float results; quality risk |
+| 31 | legacy_fmad unconditional expansion | QUEUED | shader, mirrors legacy_mul fast path |
+| 32 | NAN_GUARD bloat | HOLD | quality tradeoff, user decision |
+| 33 | trig_turns and exact rcp | REJECTED for now | accuracy risk |
+| 34 | NonUniform waterfall loops | HOLD, shader reviewer | high potential, needs a uniformity proof |
+| 35 | double load on _d16 loads | QUEUED | shader |
+| 36 | begin_guarded fragmentation | QUEUED | shader |
+| 37 | guarded readfirstlane expansion | HOLD | needs the wave-size check |
+| 38 | UDiv in norm_quotient | QUEUED | shader |
+| 39 | redundant root rebinds | QUEUED | CPU-side, per-draw, could help lows |
+| 40 | copystat global allocator always on | QUEUED | confirmed at copystat.rs 384; gating it loses the diag counters in bench builds, so measure with and without |
+| 41 | descriptor mirror locks pending first | QUEUED | CPU-side |
+| 42 | VIEWS global RwLock | HOLD | larger refactor |
+| 43 | pipeline queue notify_all and polling | QUEUED | CPU-side |
+| 44 | redundant CheckFeatureSupport | QUEUED | trivial |
+| 45 | xasync / dstorage lock churn | HOLD | not on the render path |
+| 46 | describe() allocations | QUEUED | CPU-side |
+| 47 | scratch allocations | QUEUED | CPU-side |
+| 48 | SipHash on hot maps | DONE (part) | AddressHash for root/sweep tables (712406d); the rest is QUEUED |
+| 49 | fat LTO, target-cpu=native, PGO | QUEUED | build-flag test, quality-neutral; needs a baseline rebuild comparison |
+
+Order after B10: (a) default VICTORY_MEMO on and CARD_KEPT 9216, (b) um_all4 knob A/B (12), (c) CROWDED counter then fix (11), (d) place.rs and indirect.rs barrier removals (4, 5) after reviewer eyes, (e) build flags (49), (f) CPU-side batch (7, 13, 39, 41, 43).
