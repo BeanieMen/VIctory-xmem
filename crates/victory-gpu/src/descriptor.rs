@@ -202,6 +202,19 @@ pub(crate) fn begin_sync_heaps() -> SyncedHeaps {
         let made = std::thread::Builder::new()
             .name("victory-heap-sync".into())
             .spawn(|| {
+                // The thread that sends waits for the rounds this one runs
+                // (`SyncedHeaps::drop`): as high as it
+                // (`VICTORY_HEAP_SYNC_PRIORITY=1`), against the title's own
+                // threads at the default.
+                if crate::switch::on("VICTORY_HEAP_SYNC_PRIORITY") {
+                    use windows_sys::Win32::System::Threading::{
+                        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+                    };
+                    // SAFETY: this thread's own priority.
+                    unsafe {
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL)
+                    };
+                }
                 crate::cores::keep_on_fast_cores("victory-heap-sync");
                 let rounds = || SYNC_ROUNDS.0.lock().unwrap_or_else(|e| e.into_inner());
                 /// A round is over, however it ends.
