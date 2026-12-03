@@ -112,8 +112,19 @@ pub(crate) fn record(host: &crate::host::HostList, list: &ID3D12GraphicsCommandL
     unsafe {
         list.SetComputeRootSignature(&k.0);
         list.SetPipelineState(&k.1);
-        for j in jobs {
-            list.ResourceBarrier(&[crate::indirect::uav_barrier()]);
+        // A job reads and writes only its own page buffer, so a barrier is
+        // due before the first job (title work before) and before a job that
+        // returns to a page an earlier job of this call wrote.
+        let mut seen: Vec<*mut std::ffi::c_void> = Vec::new();
+        for (n, j) in jobs.iter().enumerate() {
+            let raw = windows::core::Interface::as_raw(&j.dst);
+            let src_raw = windows::core::Interface::as_raw(&j.src);
+            if n == 0 || seen.contains(&raw) || seen.contains(&src_raw) {
+                list.ResourceBarrier(&[crate::indirect::uav_barrier()]);
+                seen.clear();
+            }
+            seen.push(raw);
+            seen.push(src_raw);
             list.SetComputeRootShaderResourceView(0, j.src.GetGPUVirtualAddress() + j.offset);
             list.SetComputeRootUnorderedAccessView(1, j.dst.GetGPUVirtualAddress());
             list.SetComputeRoot32BitConstants(2, 3, j.args.as_ptr().cast(), 0);
