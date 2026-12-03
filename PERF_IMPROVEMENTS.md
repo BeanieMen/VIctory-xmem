@@ -18,6 +18,7 @@ Rule: PASS needs the gain repeated unless it is over ~5%; defaults only change o
 | 9 | B8: B7 plus VICTORY_MEMO=1 (0008b) and priority gates POOL/HEAP_SYNC/AHEAD/XMA (0004, 0007, 0009, 0010) at 210fbd9, 2-min measured run | PASS for memo (see 10-11) | avg 20.8 / lows 11.5 (2-min run 20261203-215143) | memo needs a screenshot check for builder/BVH glitches; bisect via the gates if it regresses |
 | 10 | B9: B8 with VICTORY_MEMO off (priority gates on) | A/B control | avg 20.6 / 1% low 10.2, lowest 10.9 (run 20261203-215659) | the four priority gates alone are neutral vs B7 (within noise) |
 | 11 | Memo fast path (0008b, VICTORY_MEMO=1) | PASS, repeated | B8 20.8/11.5 and B10 20.6/11.4 (lowest 15.0 and 14.4) vs memo-off B9 20.6/10.2 (lowest 10.9): lows +12%, avg unchanged | skips the builder's repeated work, which removes the worst-second stalls. Made default on, VICTORY_MEMO=0 turns it off. Screen check for builder/BVH glitches still owed |
+| 12 | B11: um_all4 knobs STRIKE_DECAY=1 + PAGE_SWAP=1 + PAGE_ADAPTIVE=1 on top of the memo-default stack, 2 min | FAIL (not promoted) | avg 20.7 / 1% low 10.6, lowest 11.9 (run 20261203-220824) vs B10 20.6/11.4, lowest 14.4 | avg unchanged, lows lower. "warm pages left in RAM" settled counts barely moved (pool 7: 800 to 781, pool 15: 903 to 887), so decay does not free the settled pages. Knobs stay off |
 | - | GPU clock pinning theory | NOT A BUG | - | 2485 MHz at 95-99% busy under load; 500 MHz was idle downclock |
 | - | LATE_LOW wakeup batching | DROPPED | - | waits are few and long (~3/frame, 22 ms), not many and short |
 | - | Present-path trim, list.rs UAV elision | DROPPED | - | nothing redundant / unverifiable (patch-prep) |
@@ -34,15 +35,15 @@ Source: an outside code audit of the perf branch. Every claim is a hypothesis un
 | 1 | NULL UAV barrier on any buffer barrier (list.rs barrier) | HOLD | same site as the earlier list.rs elision that was dropped as unverifiable; vkd3d culls some barriers already; needs the reviewer on correctness |
 | 2 | Unconditional UAV barrier in list::sync | HOLD | same as 1, and it is a console sync so narrowing can change ordering |
 | 3 | waits::after always widens to ALL_SHADING | HOLD | verify the Asked bits first; ordering risk |
-| 4 | wait_for_all (SYNC_ALL) right after COPY_DEST to COPY_SOURCE in place_copy/place_source | QUEUED | confirmed in code at host/place.rs 276 and 340; the transition already orders the copy; needs a check that the global barrier is not covering placed-resource aliasing |
-| 5 | uav_barrier before UAV to INDIRECT_ARGUMENT transition in indirect.rs | QUEUED, indirect researcher | confirmed at indirect.rs 617-624; batch.rs already runs without it |
+| 4 | wait_for_all (SYNC_ALL) right after COPY_DEST to COPY_SOURCE in place_copy/place_source | INFLIGHT, VICTORY_PLACE_TRIM=1 (off by default) in B12 | confirmed in code at host/place.rs 276 and 340; the transition already orders the copy; needs a check that the global barrier is not covering placed-resource aliasing |
+| 5 | uav_barrier before UAV to INDIRECT_ARGUMENT transition in indirect.rs | INFLIGHT, VICTORY_INDIRECT_TRIM=1 (off by default) in B12 | confirmed at indirect.rs 617-624; batch.rs already runs without it |
 | 6 | ambient.rs global barriers and 16-thread group | REJECTED for now | only active when the ambient stand-in is on; not on in the bench |
 | 7 | unbatched ensure_state barriers | QUEUED | CPU-side, small |
 | 8 | extra RENDER_TARGET/COPY_DEST hops on the 4K back buffer | HOLD | possible DCC cost on the 4K target every frame; needs the present path read |
 | 9 | route compute queues to a host compute queue | REJECTED for now | large change, ordering risk, GPU already saturated |
 | 10 | CARD_KEPT 12 GiB cap | DONE | VICTORY_CARD_KEPT_MB knob (bcce184), 9216 used in B6 to B10. Making 9216 the default is QUEUED |
-| 11 | CROWDED never cleared | QUEUED | confirmed: set in shown() at um/residency.rs 261, no clear anywhere; pages ever aliased in more than 4 views never promote. Needs a counter of CROWDED pages first |
-| 12 | adaptive / decay / swap off by default | INFLIGHT | in tree via um_all4 (872f711), knobs untested; next A/B |
+| 11 | CROWDED never cleared | REJECTED | the flag is never cleared, but the existing diag line shows w_crowd=0 in every pool in B8 and B11, so no page is stuck by it in this workload |
+| 12 | adaptive / decay / swap off by default | FAIL (B11) | tested, see row 12 above; knobs stay off. 800-900 warm pages per big pool stay in RAM as settled (CPU strikes), decay does not release them |
 | 13 | tick() builds vectors on non-pass ticks | QUEUED | CPU-side, trivial |
 | 14 | RUN 1 MiB cap and MOVING write lock | HOLD | ties to the MOVE_MB guard that hurt lows in B6; test with care |
 | 15 | 3 GiB render-target reservation, 20 s settle | QUEUED | cheap knob if it is one |
