@@ -125,3 +125,55 @@ Legend: ✅ pass / done, ❌ fail / rejected, ➖ neutral, ⏳ testing or queued
 - 🔍 measure first: 34 (nonuniform diag)
 - HOLD: 1 (do not narrow, bvh relies on it), 2 (needs flag decoding), 8, 14, 20, 23, 24, 26 (likely N/A, BVH builder off), 32 (user decision), 37, 42, 45
 - ❌ rejected: 6, 9, 11 (w_crowd=0), 12 (B11 fail), 19, 27 (WIDE worthless), 29 rest, 30, 33
+
+### Audit items 1-49, one line each
+✅ done/in tree | ➖ neutral | ❌ fail/rejected | ⏳ queued/testing | 🔍 measure first | ⏸ hold
+- ⏸ 1 NULL UAV barrier in barrier(): do NOT narrow, bvh v3 relies on it; only dedupe consecutive NULL barriers (patch in hand, gated)
+- ⏸ 2 UAV barrier in sync(): needs flag decoding first, risky
+- ⏳ 3 waits::after widens to ALL_SHADING: viable with union rule, patch in hand, reviewer before default-on
+- ➖ 4 SYNC_ALL after COPY_DEST->SOURCE: PLACE_TRIM neutral in B12, off
+- ➖ 5 UAV barrier before INDIRECT_ARG transition: INDIRECT_TRIM neutral in B12, off
+- ❌ 6 ambient.rs barriers: not active in bench
+- ⏳ 7 unbatched ensure_state barriers: CPU, small
+- ⏸ 8 extra RT/COPY_DEST hops on 4K back buffer: read present path first
+- ❌ 9 host compute queue: big, ordering risk, GPU saturated
+- ✅ 10 CARD_KEPT cap: knob done (bcce184), 9216 in bench env
+- ❌ 11 CROWDED never cleared: w_crowd=0 everywhere
+- ❌ 12 adaptive/decay/swap: B11 fail, stay off
+- ⏳ 13 tick() vectors: CPU, trivial
+- ⏸ 14 RUN 1 MiB cap / MOVING lock: tied to MOVE_MB, hurt lows in B6
+- ⏳ 15 3 GiB RT reservation / 20 s settle
+- ⏳ 16 between() bypasses card_pool
+- ⏳ 17 unpooled 64 KiB upload buffers
+- ✅ 18 per-page card::record: partly done (22437d2); fresh-page copy open
+- ❌ 19 COPY queue for uploads: big change
+- ⏸ 20 send::take gap coalescing: needs measurement
+- ⏳ 21 vectorize digest()
+- ⏳ 22 per-mip detile on refresh
+- ⏸ 23 update_free NOT_WATCHED: needs a log
+- ⏸ 24 REST 5 s retention: memory-growth risk
+- ⏳ 25 s_barrier over-fenced: ported gated (VICTORY_SHADER_OPT bit 256), built, not benched, visual check needed
+- ⏸ 26 double fence around atomics: likely N/A (BVH builder off)
+- ❌ 27 opt::WIDE: worthless
+- ⏳ 28 scalar cbufferLoadLegacy: shader
+- ❌ 29 DOM_LOADS/folding: rest rejected; DOM_LOADS A/B via SHADER_OPT=191 queued (B14)
+- ❌ 30 fast-math flags: quality risk
+- ⏳ 31 legacy_fmad expansion: shader
+- ⏸ 32 NAN_GUARD bloat: user decision, quality tradeoff
+- ❌ 33 trig_turns/exact rcp: accuracy risk
+- 🔍 34 NonUniform waterfall: diag-measure first, audit fix unsafe
+- ⏳ 35 double load on _d16 loads: shader
+- ⏳ 36 begin_guarded fragmentation: shader
+- ⏸ 37 guarded readfirstlane: wave-size check (lanes 32/64)
+- ⏳ 38 UDiv in norm_quotient: shader
+- ⏳ 39 redundant root rebinds: CPU per-draw, may help lows
+- ⏳ 40 copystat allocator: measure with/without
+- ⏳ 41 descriptor mirror locks: CPU
+- ⏸ 42 VIEWS RwLock: big refactor
+- ⏳ 43 pipeline queue notify_all/polling: CPU
+- ⏳ 44 redundant CheckFeatureSupport: trivial
+- ⏸ 45 xasync/dstorage locks: off render path
+- ⏳ 46 describe() allocations: CPU
+- ⏳ 47 scratch allocations: CPU
+- ✅ 48 SipHash hot maps: partly done (AddressHash 712406d)
+- ❌ 49 fat LTO + native: B13 20.6/10.9, lowest 8.8, no gain, reverted
