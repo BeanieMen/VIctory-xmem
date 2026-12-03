@@ -614,14 +614,20 @@ fn record_clamp(
             l.Dispatch(records.div_ceil(64), 1, 1);
         }
         match around {
-            Around::States(_) => l.ResourceBarrier(&[
-                uav_barrier(),
-                transition(
+            Around::States(_) => {
+                let to_args = transition(
                     dst,
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                     D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
-                ),
-            ]),
+                );
+                // `VICTORY_INDIRECT_TRIM=1`: the state transition already orders the clamp's writes before the
+                // indirect read, so the global UAV barrier ahead of it is left out (off by default).
+                if crate::switch::on("VICTORY_INDIRECT_TRIM") {
+                    l.ResourceBarrier(&[to_args]);
+                } else {
+                    l.ResourceBarrier(&[uav_barrier(), to_args]);
+                }
+            }
             Around::Named(precise, _) => crate::waits::record(precise, &crate::waits::CLAMPED),
         }
     }
