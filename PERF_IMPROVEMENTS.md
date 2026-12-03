@@ -185,3 +185,22 @@ Legend: ✅ pass / done, ❌ fail / rejected, ➖ neutral, ⏳ testing or queued
 - ⏳ Diag run: waits Groups/frame breakdown, Syncs count, Shader.nonuniform_handles sum (audit 34)
 - ⏳ CPU batch: 7, 13, 39, 41, 43, 46, 47; shader batch: 28, 31, 35, 36, 38; 40 with/without; 15, 16, 17, 21, 22
 - ⏳ Sweep drain 8000 ms test
+
+
+### Dec 4 00:20 IST - late-night session (all 2-min measured, memo stack CARD_KEPT_MB=9216, on-screen i3)
+
+- Control (memo stack, CoreCtrl raised power limit kept): 20.8 avg / 11.5 1% low
+- UAV dedup + barrier narrow (items 1 dedupe + 3, VICTORY_UAV_DEDUP=1 + VICTORY_BARRIER_NARROW=1): 20.5/11.5 - FAIL/neutral, both stay off (0258040, 7b825ca)
+- Diag timeline run (RT_STAMPS+PASS_SAMPLE+PORT_TIMES+CARD_SPANS): 15.6/8.3 (instrumentation cost ~25%, proportions valid)
+  - GPU 92% busy, 2439 MHz, 114 W of 248 W, mem controller 25% - raw shader-work bound
+  - Per frame: compute shaders 26.1 ms (41%), mesh draws 11.5 (18%), classic draws 6.3 (10%), FSR4 upscale 1.2 (2%), texture uploads 1.0, BVH walkers 0.3
+  - No single heavy pass: top compute shaders 0.7-1.6 ms each, ~3000 tiny dispatches/frame
+  - Conclusion: win is cheaper compute across the board (shader work), not cutting one pass; GS removal skipped
+- One-liners committed: 94e5160 aniso point-mip (off, quality knob), 9bdca17 shadow card MB knob, 018362a FSR keep-bvh-clean (off)
+- Peephole batch triage:
+  - 31 legacy_fmad fast path: WRITTEN f806d1f (SHADER_OPT bit 512, off) - benching (cold ~15 min rebuild)
+  - const bfe: REJECTED, FOLD already collapses literal bfe to shift+and (opt.rs simplify folds const bin/cmp/select)
+  - root_view hoist: REJECTED as peephole; REUSE already CSEs repeats, loop hoisting would be LICM (new pass)
+  - gather4 lod<=0: DEFERRED, needs occurrence counter; correctness-sensitive occlusion-culling path
+  - 28/35/36/38 still open in shader batch
+- 31 legacy_fmad fast path (SHADER_OPT=575, cold rebuild then measured): 20.2/11.0 vs 20.8/11.5 - FAIL, stays off (f806d1f). Note: run 1 died at 61k/99k shaders on btrfs ENOSPC; relaunch resumed from cache.
