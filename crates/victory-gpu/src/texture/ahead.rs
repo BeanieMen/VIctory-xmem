@@ -207,7 +207,22 @@ fn workers() -> Option<&'static ID3D12CommandQueue> {
                 let worker = Worker::new(&host.device, queue.clone()).ok()?;
                 std::thread::Builder::new()
                     .name(format!("uploads ahead {n}"))
-                    .spawn(move || worker.work())
+                    .spawn(move || {
+                        // A list that records an upload this worker already
+                        // sent waits for it to land (`listed`): as high as
+                        // the senders (`VICTORY_AHEAD_PRIORITY=1`), against
+                        // the title's own threads at the default.
+                        if crate::switch::on("VICTORY_AHEAD_PRIORITY") {
+                            use windows_sys::Win32::System::Threading::{
+                                GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+                            };
+                            // SAFETY: this thread's own priority.
+                            unsafe {
+                                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL)
+                            };
+                        }
+                        worker.work()
+                    })
                     .ok()?;
             }
             Some(Queue(queue))
