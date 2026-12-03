@@ -1093,6 +1093,12 @@ impl State {
         self.pipeline = pipeline as usize;
     }
 
+    /// A global UAV barrier was recorded in the host list: earlier shader writes
+    /// are flushed.
+    pub(crate) fn mark_bvh_clean(&mut self) {
+        self.bvh_clean = true;
+    }
+
     /// A host compute library bound its own pipeline, root signature and heaps.
     pub(crate) fn external_compute(&mut self) {
         self.bvh_clean = false;
@@ -1959,7 +1965,7 @@ impl State {
                 None
             };
             // This shader's own stores are what the next node-test reader waits for.
-            if writes || crate::pipeline::is_builder(self.pipeline as This) {
+            if writes && t.stores_by_address || crate::pipeline::is_builder(self.pipeline as This) {
                 self.bvh_clean = false;
             }
             if let Some((param, dwords)) = stage.user_data {
